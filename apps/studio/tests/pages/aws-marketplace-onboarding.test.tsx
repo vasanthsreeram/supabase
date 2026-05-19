@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { LOCAL_STORAGE_KEYS } from 'common'
 import { http, HttpResponse } from 'msw'
@@ -8,6 +8,7 @@ import type {
   CloudMarketplaceContractLinkingEligibility,
   CloudMarketplaceOnboardingInfo,
 } from '@/components/interfaces/Organization/CloudMarketplace/cloud-marketplace-query'
+import { CREATE_AWS_MANAGED_ORG_FORM_ID } from '@/components/interfaces/Organization/CloudMarketplace/NewAwsMarketplaceOrgForm'
 import { API_URL } from '@/lib/constants'
 import type { ProfileContextType } from '@/lib/profile'
 import {
@@ -170,6 +171,44 @@ describe('AwsMarketplaceOnboardingScreen', () => {
     await screen.findByText('Organization linked')
   })
 
+  test('creates an AWS-managed organization with buyerId and returns to linked state', async () => {
+    const user = userEvent.setup()
+    let createRequest: unknown
+
+    mockAwsEndpoints({
+      organizations: [],
+      onboardingInfo: createOnboardingInfo({ organizations: [] }),
+    })
+    mswServer.use(
+      http.post(`${API_URL}/platform/organizations/cloud-marketplace`, async ({ request }) => {
+        createRequest = await request.json()
+        return HttpResponse.json(
+          createMockOrganization({
+            id: 3,
+            name: 'Mock Marketplace Org',
+            slug: 'mock-marketplace-org',
+            billing_partner: 'aws_marketplace',
+          })
+        )
+      })
+    )
+
+    renderScreen()
+
+    await user.click(await screen.findByRole('button', { name: 'Create organization' }))
+    await user.type(screen.getByPlaceholderText('Organization name'), 'Mock Marketplace Org')
+    fireEvent.submit(document.getElementById(CREATE_AWS_MANAGED_ORG_FORM_ID)!)
+
+    await waitFor(() => {
+      expect(createRequest).toEqual({
+        name: 'Mock Marketplace Org',
+        kind: 'PERSONAL',
+        buyer_id: 'buyer-test',
+      })
+    })
+    expect(await screen.findByText('Organization linked')).toBeInTheDocument()
+  })
+
   test.each([
     ['loading', 'Link AWS Marketplace'],
     ['link-existing', 'Acme Production'],
@@ -229,12 +268,15 @@ describe('AwsMarketplaceOnboardingScreen', () => {
 
     await user.click(screen.getByRole('button', { name: 'Create organization' }))
 
-    expect(await screen.findByText('Create and link organization')).toBeInTheDocument()
     expect(
-      screen.getByText(/create an AWS-managed organization, then links it/i)
+      await screen.findByRole('heading', { name: 'Create and link organization' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/created and linked to your AWS Marketplace subscription/i)
     ).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Show linked state' }))
+    await user.type(screen.getByPlaceholderText('Organization name'), 'Mock Marketplace Org')
+    fireEvent.submit(document.getElementById(CREATE_AWS_MANAGED_ORG_FORM_ID)!)
 
     expect(await screen.findByText('Organization linked')).toBeInTheDocument()
   })
